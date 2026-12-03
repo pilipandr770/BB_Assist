@@ -128,25 +128,31 @@ def is_in_scope(url_or_domain: str, scope: Scope) -> bool:
     if not domain:
         return False
 
-    # Out-of-scope check takes priority
-    for oos in scope.out_of_scope_domains:
-        oos_clean = oos.lower().lstrip("*.")
-        if domain == oos_clean or domain.endswith("." + oos_clean):
-            return False
+    # Most specific rule wins. An exact host (www.example.com) beats a wildcard of the
+    # opposite kind ("*.example.com" out of scope), because programs routinely list
+    # "everything else on the domain" as out of scope next to specific in-scope hosts.
+    # On equal specificity out-of-scope wins.
+    def _specificity(entry: str, *, allow_glob: bool) -> int:
+        e = (entry or "").lower().strip()
+        if not e:
+            return -1
+        if e.startswith("*."):
+            base = e[2:]
+            return len(base) if (domain == base or domain.endswith("." + base)) else -1
+        if domain == e:
+            return 1000 + len(e)  # exact host beats any wildcard
+        if not allow_glob:
+            return len(e) if domain.endswith("." + e) else -1  # plain OOS entry covers subdomains
+        if fnmatch.fnmatch(domain, e):
+            return len(e)
+        return -1
 
-    # In-scope check with wildcard support
-    for ins in scope.in_scope_domains:
-        ins_lower = ins.lower().strip()
-        if ins_lower.startswith("*."):
-            base = ins_lower[2:]  # strip "*."
-            if domain == base or domain.endswith("." + base):
-                return True
-        elif ins_lower == domain:
-            return True
-        elif fnmatch.fnmatch(domain, ins_lower):
-            return True
+    best_oos = max((_specificity(o, allow_glob=False) for o in scope.out_of_scope_domains), default=-1)
+    best_in = max((_specificity(i, allow_glob=True) for i in scope.in_scope_domains), default=-1)
 
-    return False
+    if best_in < 0:
+        return False
+    return best_in > best_oos
 
 
 def is_excluded_vuln_type(vuln_type: str, scope: Scope) -> bool:

@@ -442,7 +442,7 @@ Program text:
 
     message = await _create_message(
         task="scope",
-        max_tokens=4000,
+        max_tokens=8000,  # thinking tokens count toward this; 4000 truncated the JSON on long scopes
         temperature=0,
         messages=[{"role": "user", "content": prompt}],
     )
@@ -460,7 +460,7 @@ Program text:
     )
     repair_message = await _create_message(
         task="scope",
-        max_tokens=2000,
+        max_tokens=6000,
         temperature=0,
         messages=[{"role": "user", "content": repair_prompt}],
     )

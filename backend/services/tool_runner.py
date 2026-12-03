@@ -623,6 +623,9 @@ async def run_nmap(hosts: list[str], output_file: str) -> list[str]:
             os.unlink(targets_file)
 
 
+_CATCH_ALL_VERSION_PATTERNS = {".*", ".+", "^.*$", "^.+$", ".*?", "(.*)", "(.+)"}
+
+
 def match_service_versions_to_cves(
     service_versions: list[dict],
     csv_path: Optional[str] = None,
@@ -662,6 +665,10 @@ def match_service_versions_to_cves(
                 pattern = (row.get("version_regex") or "").strip()
                 product = (row.get("product") or "").strip().lower()
                 if not pattern or not product:
+                    continue
+                # A catch-all version regex matches every banner of the product, which
+                # produced bogus "version-based" CVEs (e.g. an NSS CVE on OpenSSH).
+                if pattern in _CATCH_ALL_VERSION_PATTERNS:
                     continue
                 try:
                     row["_compiled"] = re.compile(pattern, re.IGNORECASE)
@@ -1025,6 +1032,28 @@ async def run_katana(
         os.unlink(input_file)
 
 
+_nuclei_templates_updated_at: float = 0.0
+_NUCLEI_UPDATE_EVERY_S = 12 * 3600
+
+
+async def update_nuclei_templates(force: bool = False) -> bool:
+    """Refresh nuclei templates (at most once per 12h per process). Never raises."""
+    import logging
+    import time as _time
+    global _nuclei_templates_updated_at
+    log = logging.getLogger("tool_runner")
+    if not force and _time.monotonic() - _nuclei_templates_updated_at < _NUCLEI_UPDATE_EVERY_S and _nuclei_templates_updated_at:
+        return False
+    try:
+        rc, _out, err = await _run_command(["nuclei", "-update-templates", "-silent"], timeout_s=180)
+        _nuclei_templates_updated_at = _time.monotonic()
+        log.info("nuclei templates update rc=%s", rc)
+        return rc == 0
+    except Exception as exc:
+        log.warning("nuclei templates update failed: %s", exc)
+        return False
+
+
 async def run_nuclei(
     urls: list[str],
     output_file: str,
@@ -1046,6 +1075,8 @@ async def run_nuclei(
     """
     import logging
     log = logging.getLogger("tool_runner")
+
+    await update_nuclei_templates()
 
     from backend.services.scope_parser import is_in_scope
 
