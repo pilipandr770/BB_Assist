@@ -1,8 +1,8 @@
 {
   "source_url": "https://github.com/CVEProject/cvelistV5",
   "source_kind": "cvelistv5",
-  "last_checked_utc": "2026-06-29T11:25:53.664860+00:00",
-  "last_success_utc": "2026-06-29T11:25:53.664860+00:00",
-  "rows": 20000,
-  "sha256": "3865993490e29269737d999f50583024f19faa6192d91481eb67ec9d327901d1"
+  "last_checked_utc": "2026-12-03T12:01:51.315417+00:00",
+  "last_success_utc": "2026-12-03T12:01:51.315417+00:00",
+  "rows": 90000,
+  "sha256": "eff1c29b8006dceca5adab7dd64c0bcf466d547762816eb0667a08db18eb4730"
 }

@@ -18,6 +18,7 @@ from backend.config import settings
 
 log = logging.getLogger("cve_updater")
 
+_HARD_ROW_CAP = 600_000  # memory guard while streaming the full tarball
 CSV_HEADERS = ["product", "version_regex", "cve", "severity", "title", "reference"]
 
 
@@ -146,6 +147,8 @@ def _generate_csv_from_cvelist_tar_bytes(data: bytes) -> tuple[str, int]:
                 record = json.loads(fileobj.read().decode("utf-8", errors="ignore"))
             except Exception:
                 continue
+            if not isinstance(record, dict):
+                continue  # e.g. cves/delta.json, deltaLog.json are lists
 
             cve_id = ((record.get("cveMetadata") or {}).get("cveId") or "").strip()
             if not cve_id.startswith("CVE-"):
@@ -169,17 +172,7 @@ def _generate_csv_from_cvelist_tar_bytes(data: bytes) -> tuple[str, int]:
                     default_status = (aff.get("defaultStatus") or "").strip().lower()
                     versions = aff.get("versions") or []
                     if not versions and default_status == "affected":
-                        key = (product, ".*", cve_id)
-                        if key not in seen:
-                            seen.add(key)
-                            rows.append({
-                                "product": product,
-                                "version_regex": ".*",
-                                "cve": cve_id,
-                                "severity": severity,
-                                "title": title,
-                                "reference": reference,
-                            })
+                        # No version info -> catch-all rule; the matcher ignores those.
                         continue
 
                     for ver in versions[:8]:
@@ -207,17 +200,39 @@ def _generate_csv_from_cvelist_tar_bytes(data: bytes) -> tuple[str, int]:
                             "reference": reference,
                         })
 
-                        if len(rows) >= max_rows:
+                        if len(rows) >= _HARD_ROW_CAP:
                             break
-                    if len(rows) >= max_rows:
-                        break
-                if len(rows) >= max_rows:
-                    break
-            if len(rows) >= max_rows:
-                break
 
     if not rows:
         return "", 0
+
+    # The tarball is ordered oldest-first, so truncating while streaming kept only the
+    # oldest CVEs (nothing newer than 2019). Taking only the newest N is just as bad
+    # (all of 2026, nothing for the older server versions still seen in the wild).
+    # Spread the row budget evenly across years, severest + newest first within a year,
+    # then give any unused budget back to the newest years.
+    _SEV_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+
+    def _parts(r: dict) -> tuple[int, int]:
+        m = re.match(r"CVE-(\d{4})-(\d+)", r["cve"])
+        return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+
+    by_year: dict[int, list[dict]] = {}
+    for r in rows:
+        by_year.setdefault(_parts(r)[0], []).append(r)
+    for year_rows in by_year.values():
+        year_rows.sort(key=lambda r: (_SEV_RANK.get(r["severity"], 4), -_parts(r)[1]))
+
+    quota = max(max_rows // max(len(by_year), 1), 1)
+    selected: list[dict] = []
+    leftovers: list[dict] = []
+    for year in sorted(by_year, reverse=True):
+        selected.extend(by_year[year][:quota])
+        leftovers.extend(by_year[year][quota:])
+    room = max_rows - len(selected)
+    if room > 0:
+        selected.extend(leftovers[:room])  # leftovers are already newest-year first
+    rows = selected[:max_rows]
 
     output = io.StringIO()
     writer = csv.DictWriter(output, fieldnames=CSV_HEADERS)
